@@ -70,39 +70,36 @@ def detect_grade(block_html: str):
 def filter_post_by_grade(text: str):
     """Postni A+/A/B+... baholariga qarab filtrlaydi.
 
-    Yozuvlar bo'sh qator bilan ajratilgan deb hisoblanadi (bot o'zi yaratgan
-    postlar aynan shunday). Agar matnda bo'sh qator umuman bo'lmasa, har bir
-    qatorni alohida yozuv deb hisoblaydi.
+    Har bir QATOR alohida yozuv deb hisoblanadi (postda har bir o'quvchi
+    bitta qatorda, havolalangan belgi + baho ko'rinishida keladi).
 
-    Har bir yozuvning ichidan (havola/emoji va h.k.ni chetlab o'tib) bahosi
-    aniqlanadi. Faqat A va A+ bo'lgan yozuvlar saqlanadi (linki bilan birga),
-    boshqa baho (B+, B, C va h.k.) bo'lgan yozuvlar butunlay o'chiriladi.
-    Baho aniqlanmagan qatorlar (sarlavha va shunga o'xshash) tegilmasdan
-    saqlanadi.
+    Har bir qatorning ichidan (havola/emoji va h.k.ni chetlab o'tib) bahosi
+    aniqlanadi. Faqat A va A+ bo'lgan qatorlar saqlanadi (linki bilan birga),
+    boshqa baho (B+, B, C va h.k.) bo'lgan qatorlar butunlay o'chiriladi.
+    Baho aniqlanmagan qatorlar (sarlavha, bo'sh qator va shunga o'xshash)
+    tegilmasdan saqlanadi.
     """
-    blocks = text.split("\n\n")
-    if len(blocks) <= 1:
-        blocks = text.split("\n")
+    lines = text.split("\n")
 
     kept = []
     kept_count = 0
     removed_count = 0
-    for block in blocks:
-        stripped = block.strip()
+    for line in lines:
+        stripped = line.strip()
         if not stripped:
+            kept.append(line)
             continue
         grade = detect_grade(stripped)
         if grade:
             if grade in KEEP_GRADES:
-                kept.append(block)
+                kept.append(line)
                 kept_count += 1
             else:
                 removed_count += 1
         else:
-            kept.append(block)
+            kept.append(line)
 
-    separator = "\n\n" if text.count("\n\n") > 0 else "\n"
-    return separator.join(kept), kept_count, removed_count
+    return "\n".join(kept), kept_count, removed_count
 
 
 @dp.message(CommandStart())
