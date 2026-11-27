@@ -50,8 +50,21 @@ class FilterPost(StatesGroup):
     waiting_post = State()
 
 
-GRADE_PATTERN = re.compile(r"^\s*(A\+|A|B\+|B|C\+|C|D\+|D)\b", re.IGNORECASE)
+TAG_STRIP_PATTERN = re.compile(r"<[^>]+>")
+LEADING_NOISE_PATTERN = re.compile(r"^[^A-Za-z]+")
+GRADE_PATTERN = re.compile(r"(A\+|A|B\+|B|C\+|C|D\+|D)(?![A-Za-z])", re.IGNORECASE)
 KEEP_GRADES = {"A", "A+"}
+
+
+def detect_grade(block_html: str):
+    """Blok ichidan bahoni topadi — oldida havola (<a>...</a>), emoji yoki
+
+    boshqa belgilar bo'lsa ham e'tiborga olmaydi (ularni avval olib tashlaydi).
+    """
+    plain = TAG_STRIP_PATTERN.sub("", block_html)
+    plain = LEADING_NOISE_PATTERN.sub("", plain)
+    match = GRADE_PATTERN.match(plain)
+    return match.group(1).upper() if match else None
 
 
 def filter_post_by_grade(text: str):
@@ -61,10 +74,11 @@ def filter_post_by_grade(text: str):
     postlar aynan shunday). Agar matnda bo'sh qator umuman bo'lmasa, har bir
     qatorni alohida yozuv deb hisoblaydi.
 
-    Faqat A va A+ bilan boshlangan yozuvlar saqlanadi (linki bilan birga),
-    boshqa baho (B+, B, C va h.k.) bilan boshlangan yozuvlar butunlay
-    o'chiriladi. Baho aniqlanmagan qatorlar (sarlavha va shunga o'xshash)
-    tegilmasdan saqlanadi.
+    Har bir yozuvning ichidan (havola/emoji va h.k.ni chetlab o'tib) bahosi
+    aniqlanadi. Faqat A va A+ bo'lgan yozuvlar saqlanadi (linki bilan birga),
+    boshqa baho (B+, B, C va h.k.) bo'lgan yozuvlar butunlay o'chiriladi.
+    Baho aniqlanmagan qatorlar (sarlavha va shunga o'xshash) tegilmasdan
+    saqlanadi.
     """
     blocks = text.split("\n\n")
     if len(blocks) <= 1:
@@ -77,9 +91,8 @@ def filter_post_by_grade(text: str):
         stripped = block.strip()
         if not stripped:
             continue
-        match = GRADE_PATTERN.match(stripped)
-        if match:
-            grade = match.group(1).upper()
+        grade = detect_grade(stripped)
+        if grade:
             if grade in KEEP_GRADES:
                 kept.append(block)
                 kept_count += 1
