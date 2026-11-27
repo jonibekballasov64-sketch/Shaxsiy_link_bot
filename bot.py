@@ -166,21 +166,51 @@ async def cmd_filter(message: Message, state: FSMContext):
     await state.set_state(FilterPost.waiting_post)
     await message.answer(
         "📋 Filtrlamoqchi bo'lgan post(lar)ni menga <b>forward</b> qiling (yoki shu yerga nusxalab joylang).\n\n"
-        "Men undan faqat <b>A</b> va <b>A+</b> bilan boshlangan qatorlarni qoldirib, qolganlarini "
-        "(B+, B va h.k.) o'chirib tashlayman — linklar saqlanadi.\n\n"
-        "👉 Bir nechta postni ketma-ket (bittadan yoki forward qilib) yuboraverishingiz mumkin — "
-        "har birini alohida filtrlab, javob qaytaraman.\n\n"
+        "Ikki xil post bilan ishlayman:\n"
+        "• <b>Ro'yxat post</b> (bir nechta o'quvchi, har biri alohida qatorda, bahosi bilan) — "
+        "faqat <b>A</b> / <b>A+</b> qatorlarini qoldirib, qolganlarini (B+, B va h.k.) o'chiraman, linklar saqlanadi.\n"
+        "• <b>Bitta sertifikat posti</b> (rasm/video + tagida bitta umumiy baho, masalan \"A daraja\") — "
+        "daraja A yoki A+ bo'lsa butun postni SAQLANSIN deb qaytaraman, boshqa daraja bo'lsa OLIB TASHLANSIN deb aytaman.\n\n"
+        "👉 Bir nechta postni ketma-ket yuboraverishingiz mumkin — har birini alohida javob qilib beraman.\n\n"
         "Tugatganingizda /cancel bosing."
     )
 
 
 @dp.message(FilterPost.waiting_post)
 async def filter_post_received(message: Message, state: FSMContext):
-    source_text = message.html_text or message.text or ""
+    # html_text o'zi caption'ga ham tushadi (rasm/video tagidagi matn),
+    # shuning uchun oddiy matn postlar ham, rasm/video + tag postlar ham ishlaydi.
+    source_text = message.html_text or message.text or message.caption or ""
     if not source_text.strip():
-        await message.answer("⚠️ Matn topilmadi. Boshqa post yuboring yoki /cancel bosing.")
+        await message.answer("⚠️ Matn/tag topilmadi. Boshqa post yuboring yoki /cancel bosing.")
         return
 
+    lines = [line.strip() for line in source_text.split("\n") if line.strip()]
+    grades_found = [detect_grade(line) for line in lines]
+    grade_count = sum(1 for g in grades_found if g)
+
+    if grade_count == 0:
+        await message.answer(
+            "⚠️ Hech qanday baho (A, A+, B, B+ va h.k.) topilmadi — hech narsa qilinmadi."
+        )
+        return
+
+    if grade_count == 1:
+        # BITTA POST REJIMI: butun post (rasm/video bilan birga) bitta talabaga tegishli,
+        # bitta umumiy bahosi bor — demak butun post saqlanadi yoki butunlay olib tashlanadi.
+        grade = next(g for g in grades_found if g)
+        if grade in KEEP_GRADES:
+            await message.answer(
+                f"✅ Bu post SAQLANADI (daraja: {grade}).\n\nNusxasini pastda yuboryapman — shu yerdan kanalga forward qilishingiz mumkin."
+            )
+            await message.copy_to(message.chat.id)
+        else:
+            await message.answer(
+                f"❌ Bu post OLIB TASHLANADI (daraja: {grade}) — kanalga joylamang."
+            )
+        return
+
+    # RO'YXAT REJIMI: bir nechta baholi qator bor — har birini alohida filtrlaydi.
     filtered_text, kept_count, removed_count = filter_post_by_grade(source_text)
 
     if not filtered_text.strip():
