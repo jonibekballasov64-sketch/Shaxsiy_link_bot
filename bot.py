@@ -126,10 +126,24 @@ def extract_links(text: str):
     return results
 
 
+async def try_delete(chat_id, message_id, attempts: int = 3) -> bool:
+    for i in range(attempts):
+        try:
+            await bot.delete_message(chat_id=chat_id, message_id=message_id)
+            return True
+        except Exception:
+            if i < attempts - 1:
+                await asyncio.sleep(0.6)
+    return False
+
+
 async def fetch_post_grade(target_chat_id: int, source_chat_id, message_id: int):
     """Linkdagi postni (natijalar kanalidan) vaqtincha forward qilib, bahosini
     o'qib oladi, so'ng forward qilingan xabarni o'chirib tashlaydi (chat
-    toza qolishi uchun)."""
+    toza qolishi uchun).
+
+    Qaytaradi: (grade_yoki_None, xato_yoki_None, o'chirilmay_qolgan_xabar_id_yoki_None)
+    """
     try:
         fwd = await bot.forward_message(
             chat_id=target_chat_id,
@@ -138,22 +152,20 @@ async def fetch_post_grade(target_chat_id: int, source_chat_id, message_id: int)
             disable_notification=True,
         )
     except Exception as e:
-        return None, f"post topilmadi ({e})"
+        return None, f"post topilmadi ({e})", None
 
     content = fwd.html_text or fwd.text or fwd.caption or ""
 
-    try:
-        await bot.delete_message(chat_id=target_chat_id, message_id=fwd.message_id)
-    except Exception:
-        pass
+    deleted = await try_delete(target_chat_id, fwd.message_id)
+    leftover_id = None if deleted else fwd.message_id
 
     lines = [line.strip() for line in content.split("\n") if line.strip()]
     grades = [detect_grade(line) for line in lines if detect_grade(line)]
 
     if not grades:
-        return None, "bahosi aniqlanmadi"
+        return None, "bahosi aniqlanmadi", leftover_id
 
-    return grades[0], None
+    return grades[0], None, leftover_id
 
 
 class LinkCollect(StatesGroup):
@@ -180,7 +192,11 @@ async def cmd_link_start(message: Message, state: FSMContext):
 async def cmd_link_stop(message: Message, state: FSMContext):
     data = await state.get_data()
     entries = data.get("entries", {})
+    pending_deletes = data.get("pending_deletes", [])
     await state.clear()
+
+    for mid in pending_deletes:
+        await try_delete(message.chat.id, mid)
 
     lines = []
     total = 0
@@ -218,19 +234,23 @@ async def link_received(message: Message, state: FSMContext):
 
     data = await state.get_data()
     entries = data.get("entries") or {g: [] for g in GRADE_ORDER}
+    pending_deletes = data.get("pending_deletes", [])
 
     ok_count = 0
     problems = []
     for href, chat_id, msg_id in links:
-        grade, err = await fetch_post_grade(message.chat.id, chat_id, msg_id)
+        grade, err, leftover_id = await fetch_post_grade(message.chat.id, chat_id, msg_id)
+        if leftover_id:
+            pending_deletes.append(leftover_id)
         if err:
             problems.append(f"❌ {href} — {err}")
-            continue
-        entries.setdefault(grade, [])
-        entries[grade].append(href)
-        ok_count += 1
+        else:
+            entries.setdefault(grade, [])
+            entries[grade].append(href)
+            ok_count += 1
+        await asyncio.sleep(0.35)
 
-    await state.update_data(entries=entries)
+    await state.update_data(entries=entries, pending_deletes=pending_deletes)
 
     reply = []
     if ok_count:
