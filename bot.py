@@ -1,6 +1,7 @@
 import asyncio
 import os
 import html as html_lib
+import re
 
 from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
@@ -45,12 +46,59 @@ class NewPost(StatesGroup):
     waiting_links = State()
 
 
+class FilterPost(StatesGroup):
+    waiting_post = State()
+
+
+GRADE_PATTERN = re.compile(r"^\s*(A\+|A|B\+|B|C\+|C|D\+|D)\b", re.IGNORECASE)
+KEEP_GRADES = {"A", "A+"}
+
+
+def filter_post_by_grade(text: str):
+    """Postni A+/A/B+... baholariga qarab filtrlaydi.
+
+    Yozuvlar bo'sh qator bilan ajratilgan deb hisoblanadi (bot o'zi yaratgan
+    postlar aynan shunday). Agar matnda bo'sh qator umuman bo'lmasa, har bir
+    qatorni alohida yozuv deb hisoblaydi.
+
+    Faqat A va A+ bilan boshlangan yozuvlar saqlanadi (linki bilan birga),
+    boshqa baho (B+, B, C va h.k.) bilan boshlangan yozuvlar butunlay
+    o'chiriladi. Baho aniqlanmagan qatorlar (sarlavha va shunga o'xshash)
+    tegilmasdan saqlanadi.
+    """
+    blocks = text.split("\n\n")
+    if len(blocks) <= 1:
+        blocks = text.split("\n")
+
+    kept = []
+    kept_count = 0
+    removed_count = 0
+    for block in blocks:
+        stripped = block.strip()
+        if not stripped:
+            continue
+        match = GRADE_PATTERN.match(stripped)
+        if match:
+            grade = match.group(1).upper()
+            if grade in KEEP_GRADES:
+                kept.append(block)
+                kept_count += 1
+            else:
+                removed_count += 1
+        else:
+            kept.append(block)
+
+    separator = "\n\n" if text.count("\n\n") > 0 else "\n"
+    return separator.join(kept), kept_count, removed_count
+
+
 @dp.message(CommandStart())
 async def cmd_start(message: Message):
     if is_admin(message.from_user.id):
         await message.answer(
             "Salom, Admin!\n\n"
             "/newpost — yangi post yaratish\n"
+            "/tozalash — postdan faqat A / A+ qatorlarini qoldirib, qolganlarini o'chirish\n"
             "/cancel — jarayonni bekor qilish"
         )
     else:
@@ -74,6 +122,40 @@ async def cmd_newpost(message: Message, state: FSMContext):
 async def cmd_cancel(message: Message, state: FSMContext):
     await state.clear()
     await message.answer("Bekor qilindi.")
+
+
+@dp.message(Command("tozalash"))
+async def cmd_filter(message: Message, state: FSMContext):
+    if not is_admin(message.from_user.id):
+        return
+    await state.set_state(FilterPost.waiting_post)
+    await message.answer(
+        "📋 Filtrlamoqchi bo'lgan postni menga <b>forward</b> qiling (yoki shu yerga nusxalab joylang).\n\n"
+        "Men undan faqat <b>A</b> va <b>A+</b> bilan boshlangan qatorlarni qoldirib, qolganlarini "
+        "(B+, B va h.k.) o'chirib tashlayman — linklar saqlanadi.\n\n"
+        "Bekor qilish uchun /cancel bosing."
+    )
+
+
+@dp.message(FilterPost.waiting_post)
+async def filter_post_received(message: Message, state: FSMContext):
+    await state.clear()
+    source_text = message.html_text or message.text or ""
+    if not source_text.strip():
+        await message.answer("⚠️ Matn topilmadi. Qaytadan /tozalash bosib urinib ko'ring.")
+        return
+
+    filtered_text, kept_count, removed_count = filter_post_by_grade(source_text)
+
+    if not filtered_text.strip():
+        await message.answer("⚠️ Hech qanday A / A+ qatori topilmadi — hech narsa o'zgartirilmadi.")
+        return
+
+    await message.answer(
+        f"✅ {removed_count} ta qator o'chirildi, {kept_count} ta (A / A+) qoldirildi.\n\n"
+        f"Natija:\n\n{filtered_text}",
+        disable_web_page_preview=True,
+    )
 
 
 @dp.message(NewPost.waiting_names)
