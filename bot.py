@@ -183,8 +183,9 @@ async def cmd_link_start(message: Message, state: FSMContext):
         "Natijalar kanalidagi postlarning linklarini yuboring — bittadan ham, "
         "bir nechtasini birga (har birini yangi qatorda) ham yuborishingiz mumkin.\n\n"
         "Har bir link uchun postni ochib, bahosini (A, A+, B+ va h.k.) o'zim aniqlayman.\n\n"
-        "Tugatganingizda /link_stop bosing — tayyor ro'yxatni (baho bo'yicha guruhlab, "
-        "har biri havola qilib) sizga yuboraman."
+        "Tugatganingizda /link_stop bosing — faqat A va A+ bo'lganlarini qoldirib, "
+        "har birini \"A\"/\"A+\" matni havola (bosilsa postga olib boradigan) qilib, "
+        "qatorma-qator sizga yuboraman. Qolganlari (B+, B va h.k.) tashlab yuboriladi."
     )
 
 
@@ -198,24 +199,18 @@ async def cmd_link_stop(message: Message, state: FSMContext):
     for mid in pending_deletes:
         await try_delete(message.chat.id, mid)
 
-    lines = []
-    total = 0
+    kept_links = []
     for grade in GRADE_ORDER:
-        links = entries.get(grade, [])
-        if not links:
-            continue
-        lines.append(f"<b>{grade}</b>")
-        for href in links:
-            lines.append(f'<a href="{href}">✅</a>')
-            total += 1
-        lines.append("")
+        if grade in KEEP_GRADES:
+            for href in entries.get(grade, []):
+                kept_links.append((grade, href))
 
-    if total == 0:
-        await message.answer("⚠️ Hech qanday link qabul qilinmadi.")
+    if not kept_links:
+        await message.answer("⚠️ A / A+ natija topilmadi — hech narsa yuborilmadi.")
         return
 
-    header = f"📋 Jami {total} ta natija:\n\n"
-    full_text = header + "\n".join(lines).strip()
+    lines = [f'<a href="{href}">{grade}</a>' for grade, href in kept_links]
+    full_text = "\n".join(lines)
 
     for chunk in split_long_text(full_text):
         await message.answer(chunk, disable_web_page_preview=True)
