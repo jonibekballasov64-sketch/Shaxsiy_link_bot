@@ -206,7 +206,7 @@ async def cmd_link_stop(message: Message, state: FSMContext):
             continue
         lines.append(f"<b>{grade}</b>")
         for href in links:
-            lines.append(f'<a href="{href}">✔️</a>')
+            lines.append(f'<a href="{href}">✅</a>')
             total += 1
         lines.append("")
 
