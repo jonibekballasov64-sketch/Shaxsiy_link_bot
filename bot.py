@@ -134,25 +134,51 @@ async def cmd_cancel(message: Message, state: FSMContext):
     await message.answer("Bekor qilindi.")
 
 
+TELEGRAM_MSG_LIMIT = 4000
+
+
+def split_long_text(text: str, limit: int = TELEGRAM_MSG_LIMIT):
+    """Uzun matnni Telegram xabar chegarasidan (4096) oshmaydigan qismlarga
+    bo'ladi, imkon qadar qator chegarasida bo'lib (so'z/havolani uzib
+    qo'ymaslik uchun)."""
+    if len(text) <= limit:
+        return [text]
+
+    chunks = []
+    current = ""
+    for line in text.split("\n"):
+        candidate = (current + "\n" + line) if current else line
+        if len(candidate) > limit:
+            if current:
+                chunks.append(current)
+            current = line
+        else:
+            current = candidate
+    if current:
+        chunks.append(current)
+    return chunks
+
+
 @dp.message(Command("tozalash"))
 async def cmd_filter(message: Message, state: FSMContext):
     if not is_admin(message.from_user.id):
         return
     await state.set_state(FilterPost.waiting_post)
     await message.answer(
-        "📋 Filtrlamoqchi bo'lgan postni menga <b>forward</b> qiling (yoki shu yerga nusxalab joylang).\n\n"
+        "📋 Filtrlamoqchi bo'lgan post(lar)ni menga <b>forward</b> qiling (yoki shu yerga nusxalab joylang).\n\n"
         "Men undan faqat <b>A</b> va <b>A+</b> bilan boshlangan qatorlarni qoldirib, qolganlarini "
         "(B+, B va h.k.) o'chirib tashlayman — linklar saqlanadi.\n\n"
-        "Bekor qilish uchun /cancel bosing."
+        "👉 Bir nechta postni ketma-ket (bittadan yoki forward qilib) yuboraverishingiz mumkin — "
+        "har birini alohida filtrlab, javob qaytaraman.\n\n"
+        "Tugatganingizda /cancel bosing."
     )
 
 
 @dp.message(FilterPost.waiting_post)
 async def filter_post_received(message: Message, state: FSMContext):
-    await state.clear()
     source_text = message.html_text or message.text or ""
     if not source_text.strip():
-        await message.answer("⚠️ Matn topilmadi. Qaytadan /tozalash bosib urinib ko'ring.")
+        await message.answer("⚠️ Matn topilmadi. Boshqa post yuboring yoki /cancel bosing.")
         return
 
     filtered_text, kept_count, removed_count = filter_post_by_grade(source_text)
@@ -161,11 +187,11 @@ async def filter_post_received(message: Message, state: FSMContext):
         await message.answer("⚠️ Hech qanday A / A+ qatori topilmadi — hech narsa o'zgartirilmadi.")
         return
 
-    await message.answer(
-        f"✅ {removed_count} ta qator o'chirildi, {kept_count} ta (A / A+) qoldirildi.\n\n"
-        f"Natija:\n\n{filtered_text}",
-        disable_web_page_preview=True,
-    )
+    header = f"✅ {removed_count} ta qator o'chirildi, {kept_count} ta (A / A+) qoldirildi.\n\nNatija:\n\n"
+    full_text = header + filtered_text
+
+    for chunk in split_long_text(full_text):
+        await message.answer(chunk, disable_web_page_preview=True)
 
 
 @dp.message(NewPost.waiting_names)
