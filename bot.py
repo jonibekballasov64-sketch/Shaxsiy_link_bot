@@ -102,6 +102,144 @@ def filter_post_by_grade(text: str):
     return "\n".join(kept), kept_count, removed_count
 
 
+GRADE_ORDER = ["A+", "A", "B+", "B", "C+", "C", "D+", "D"]
+
+LINK_RE = re.compile(r"(https?://)?t\.me/(c/(\d+)|([A-Za-z0-9_]{5,32}))/(\d+)")
+
+
+def extract_links(text: str):
+    """Matn ichidan t.me havolalarini topadi.
+
+    Har bir havola uchun (to'liq_href, chat_id, message_id) qaytaradi.
+    Yopiq kanal (t.me/c/123.../45) ham, ochiq kanal (t.me/username/45) ham ishlaydi.
+    """
+    results = []
+    for m in LINK_RE.finditer(text):
+        full = m.group(0)
+        href = full if full.startswith("http") else f"https://{full}"
+        if m.group(3):
+            chat_id = int(f"-100{m.group(3)}")
+        else:
+            chat_id = f"@{m.group(4)}"
+        msg_id = int(m.group(5))
+        results.append((href, chat_id, msg_id))
+    return results
+
+
+async def fetch_post_grade(target_chat_id: int, source_chat_id, message_id: int):
+    """Linkdagi postni (natijalar kanalidan) vaqtincha forward qilib, bahosini
+    o'qib oladi, so'ng forward qilingan xabarni o'chirib tashlaydi (chat
+    toza qolishi uchun)."""
+    try:
+        fwd = await bot.forward_message(
+            chat_id=target_chat_id,
+            from_chat_id=source_chat_id,
+            message_id=message_id,
+            disable_notification=True,
+        )
+    except Exception as e:
+        return None, f"post topilmadi ({e})"
+
+    content = fwd.html_text or fwd.text or fwd.caption or ""
+
+    try:
+        await bot.delete_message(chat_id=target_chat_id, message_id=fwd.message_id)
+    except Exception:
+        pass
+
+    lines = [line.strip() for line in content.split("\n") if line.strip()]
+    grades = [detect_grade(line) for line in lines if detect_grade(line)]
+
+    if not grades:
+        return None, "bahosi aniqlanmadi"
+
+    return grades[0], None
+
+
+class LinkCollect(StatesGroup):
+    collecting = State()
+
+
+@dp.message(Command("link"))
+async def cmd_link_start(message: Message, state: FSMContext):
+    if not is_admin(message.from_user.id):
+        return
+    await state.set_state(LinkCollect.collecting)
+    await state.update_data(entries={g: [] for g in GRADE_ORDER})
+    await message.answer(
+        "🔗 Link yig'ish boshlandi.\n\n"
+        "Natijalar kanalidagi postlarning linklarini yuboring — bittadan ham, "
+        "bir nechtasini birga (har birini yangi qatorda) ham yuborishingiz mumkin.\n\n"
+        "Har bir link uchun postni ochib, bahosini (A, A+, B+ va h.k.) o'zim aniqlayman.\n\n"
+        "Tugatganingizda /link_stop bosing — tayyor ro'yxatni (baho bo'yicha guruhlab, "
+        "har biri havola qilib) sizga yuboraman."
+    )
+
+
+@dp.message(LinkCollect.collecting, Command("link_stop"))
+async def cmd_link_stop(message: Message, state: FSMContext):
+    data = await state.get_data()
+    entries = data.get("entries", {})
+    await state.clear()
+
+    lines = []
+    total = 0
+    for grade in GRADE_ORDER:
+        links = entries.get(grade, [])
+        if not links:
+            continue
+        lines.append(f"<b>{grade}</b>")
+        for href in links:
+            lines.append(f'<a href="{href}">✔️</a>')
+            total += 1
+        lines.append("")
+
+    if total == 0:
+        await message.answer("⚠️ Hech qanday link qabul qilinmadi.")
+        return
+
+    header = f"📋 Jami {total} ta natija:\n\n"
+    full_text = header + "\n".join(lines).strip()
+
+    for chunk in split_long_text(full_text):
+        await message.answer(chunk, disable_web_page_preview=True)
+
+
+@dp.message(LinkCollect.collecting)
+async def link_received(message: Message, state: FSMContext):
+    source_text = message.html_text or message.text or message.caption or ""
+    links = extract_links(source_text)
+    if not links:
+        await message.answer(
+            "⚠️ Linkni topa olmadim. t.me/... ko'rinishidagi havola yuboring, "
+            "yoki /link_stop bosing."
+        )
+        return
+
+    data = await state.get_data()
+    entries = data.get("entries") or {g: [] for g in GRADE_ORDER}
+
+    ok_count = 0
+    problems = []
+    for href, chat_id, msg_id in links:
+        grade, err = await fetch_post_grade(message.chat.id, chat_id, msg_id)
+        if err:
+            problems.append(f"❌ {href} — {err}")
+            continue
+        entries.setdefault(grade, [])
+        entries[grade].append(href)
+        ok_count += 1
+
+    await state.update_data(entries=entries)
+
+    reply = []
+    if ok_count:
+        reply.append(f"✅ {ok_count} ta link qabul qilindi.")
+    reply.extend(problems)
+    reply.append("Davom eting yoki /link_stop bosing.")
+    await message.answer("\n".join(reply))
+
+
 @dp.message(CommandStart())
 async def cmd_start(message: Message):
     if is_admin(message.from_user.id):
@@ -109,6 +247,7 @@ async def cmd_start(message: Message):
             "Salom, Admin!\n\n"
             "/newpost — yangi post yaratish\n"
             "/tozalash — postdan faqat A / A+ qatorlarini qoldirib, qolganlarini o'chirish\n"
+            "/link — natijalar kanalidagi postlar linklarini yig'ib, baho bo'yicha guruhlangan ro'yxat tayyorlash\n"
             "/cancel — jarayonni bekor qilish"
         )
     else:
